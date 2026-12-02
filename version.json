@@ -1,9 +1,9 @@
 {
-  "version": "1.1.1",
-  "notes": "1.1.1：修复个人偏好与记忆的导入上限校验、删除改为二次确认、记忆单条字数收紧到 400 字并新增合计字数预算；偏好与记忆的启用开关现在真正生效；修复旧版「个人提示」迁移后关联失效、以及混合格式存储丢条目的问题。",
-  "downloadUrl": "https://github.com/yingjian666/deepseek-chat-webdav-jianguoyun/releases/download/v1.1.1/ChatDesktop-1.1.1-Setup.exe",
+  "version": "1.1.2",
+  "notes": "1.1.2：修复从侧边栏给未打开过的会话设置「关联记忆与偏好」时保存被静默丢弃的问题；修复设置里的「对话字号」完全没有生效的问题（用户消息气泡与编辑框现在会跟随字号，行高同步调整）。",
+  "downloadUrl": "https://github.com/yingjian666/deepseek-chat-webdav-jianguoyun/releases/download/v1.1.2/ChatDesktop-1.1.2-Setup.exe",
   "downloads": {
-    "github": "https://github.com/yingjian666/deepseek-chat-webdav-jianguoyun/releases/download/v1.1.1/ChatDesktop-1.1.1-Setup.exe",
-    "gitee": "https://gitee.com/yingjian666/deepseek-chat-webdav-jianguoyun/releases/download/v1.1.1/ChatDesktop-1.1.1-Setup.exe"
+    "github": "https://github.com/yingjian666/deepseek-chat-webdav-jianguoyun/releases/download/v1.1.2/ChatDesktop-1.1.2-Setup.exe",
+    "gitee": "https://gitee.com/yingjian666/deepseek-chat-webdav-jianguoyun/releases/download/v1.1.2/ChatDesktop-1.1.2-Setup.exe"
   }
 }
