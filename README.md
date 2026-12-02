@@ -89,7 +89,7 @@
 
 ### Windows
 
-1. 下载最新的 `ChatDesktop-1.1.0-Setup.exe`（[Releases 页面](https://github.com/yingjian666/deepseek-chat-webdav-jianguoyun/releases/latest)）
+1. 下载最新的 `ChatDesktop-1.1.1-Setup.exe`（[Releases 页面](https://github.com/yingjian666/deepseek-chat-webdav-jianguoyun/releases/latest)）
 2. 双击安装（当前用户安装，不需要管理员权限）
 3. 首次启动会弹出新手引导
 
