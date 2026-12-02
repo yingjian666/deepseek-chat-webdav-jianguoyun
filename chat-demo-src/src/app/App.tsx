@@ -31,6 +31,7 @@ export const App = () => {
   const t = useTranslate()
   const isMobile = useIsMobile()
   const locale = useSettings((state) => state.locale)
+  const fontSize = useSettings((state) => state.fontSize)
   // 移动端侧边栏以独立抽屉管理开合状态
   const siderCollapsed = useSettings((state) => state.siderCollapsed) && !isMobile
   const ready = useChatStore((state) => state.ready)
@@ -56,6 +57,19 @@ export const App = () => {
   useEffect(() => {
     document.documentElement.lang = locale
   }, [locale])
+
+  /*
+   * 对话字号必须写成 inline 样式设在 document.body 上。
+   * --ds-font-size-m 定义在 theme.css 的 `body { ... }` 里，CSS 变量就近生效：
+   * 设在 documentElement（<html>）上的值传到 body 时会被 body 自己的声明覆盖，
+   * 表现就是「设置里改了字号、界面上毫无变化」。
+   * 同时设 font-size 本身作双保险，避免某个子元素直接用 relative 字号时不受变量影响。
+   */
+  useEffect(() => {
+    const size = `${fontSize}px`
+    document.body.style.setProperty('--ds-font-size-m', size)
+    document.body.style.fontSize = size
+  }, [fontSize])
 
   // 文件数、存储空间达到上限时，附件上只显示「上传失败」，原因用 toast 说明
   useEffect(() => onUploadNotice(showToast), [])

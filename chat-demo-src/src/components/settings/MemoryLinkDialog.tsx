@@ -148,12 +148,24 @@ export const MemoryLinkDialog = () => {
     setItems(items.map((item) => (item.id === editingId ? { ...item, content: value } : item)))
     setEditingId(null)
   }
-  const save = () => {
-    setSessionLinkedPrompt(sessionId, {
-      preferences: linkedPref.length > 0 ? linkedPref : undefined,
-      memories: linkedMem.length > 0 ? linkedMem : undefined,
-    })
-    close()
+  const save = async () => {
+    try {
+      const written = await setSessionLinkedPrompt(sessionId, {
+        preferences: linkedPref.length > 0 ? linkedPref : undefined,
+        memories: linkedMem.length > 0 ? linkedMem : undefined,
+      })
+      // 会话已被删除时不再假装保存成功
+      if (!written) {
+        showToast('会话已不存在，关联没有保存', 5000)
+        return
+      }
+      close()
+    } catch (error) {
+      showToast(
+        `保存失败：${error instanceof Error ? error.message : String(error)}`,
+        5000
+      )
+    }
   }
 
   return (
@@ -182,7 +194,7 @@ export const MemoryLinkDialog = () => {
           </button>
           <button
             type="button"
-            onClick={save}
+            onClick={() => void save()}
             style={{
               padding: '8px 16px',
               borderRadius: 8,

@@ -32,8 +32,10 @@
   box-sizing: border-box;
   padding: 10px 16px;
   border-radius: 22px;
-  font-size: 16px;
-  line-height: 24px;
+  /* 跟随设置里的对话字号：原来写死 16px，用户消息气泡不随字号变化 */
+  font-size: calc(var(--ds-font-size-m, 14px) + 2px);
+  /* 用倍数而不是固定 24px，大字号下才不会压字 */
+  line-height: 1.5;
   color: var(--dsw-alias-label-primary);
   background-color: var(--dsw-specific-bubble);
   white-space: pre-wrap;
@@ -90,8 +92,9 @@
   outline: none;
   resize: none;
   font: inherit;
-  font-size: 16px;
-  line-height: 24px;
+  /* 与 .bubble 保持一致，编辑态不会突然变大或变小 */
+  font-size: calc(var(--ds-font-size-m, 14px) + 2px);
+  line-height: 1.5;
   color: var(--dsw-alias-label-primary);
   background: transparent;
 }

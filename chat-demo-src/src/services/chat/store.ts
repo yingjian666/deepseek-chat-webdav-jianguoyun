@@ -838,13 +838,23 @@ export const setSessionCollapsed = (id: string, collapsed: boolean) => {
   persist(id)
 }
 
-/** 设置会话关联的偏好/记忆 id（undefined = 不注入）。 */
-export const setSessionLinkedPrompt = (
+/**
+ * 设置会话关联的偏好/记忆 id（undefined = 不注入），返回是否真的写入了。
+ *
+ * 不能只走 `updateSession()`：它只在内存缓存 `sessionCache` 里改，缓存里没有这个会话时
+ * 直接原样返回、不报错；`persist()` 也一样依赖 `getSession()`，找不到就静默跳过。
+ * 从侧边栏对一个没打开过、或已被 SESSION_CACHE_LIMIT（5）淘汰的会话设置关联时，
+ * 写操作会整体丢失而界面显示成功。这种情况直接落到数据库事务上。
+ */
+export const setSessionLinkedPrompt = async (
   id: string,
   linked: { preferences?: string[]; memories?: string[] }
-) => {
+): Promise<boolean> => {
   if (get().importingHistory) {
-    return
+    return false
+  }
+  if (!getSession(id)) {
+    return db.setSessionLinkedPrompt(id, linked)
   }
   updateSession(id, (session) => ({
     ...session,
@@ -852,6 +862,7 @@ export const setSessionLinkedPrompt = (
     linkedMemories: linked.memories,
   }))
   persist(id)
+  return true
 }
 
 /**

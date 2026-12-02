@@ -123,6 +123,44 @@ export const renameSession = async (id: string, title: string): Promise<void> =>
   ])
 }
 
+/**
+ * 只更新会话关联的偏好/记忆 id，返回是否真的写入了。
+ *
+ * 为什么需要独立的数据库事务：`store` 里的 `updateSession()` 只在内存缓存
+ * （`sessionCache`）里改，缓存里没有这个会话时直接返回、不报错；`persist()` 同样
+ * 依赖 `getSession()`，找不到也静默跳过。而从侧边栏的「关联记忆与偏好」打开的会话
+ * 未必在缓存里（没打开过，或已被 `SESSION_CACHE_LIMIT` 淘汰），于是保存动作会
+ * 整体静默丢失——界面显示成功，实际什么都没写。
+ *
+ * 只开 `sessions` 一张表：摘要（`sessionSummaries`）不含这两个字段，无需同步。
+ */
+export const setSessionLinkedPrompt = async (
+  id: string,
+  linked: { preferences?: string[]; memories?: string[] }
+): Promise<boolean> => {
+  const tx = (await getDB()).transaction(['sessions'], 'readwrite')
+  let written = false
+  await Promise.all([
+    (async () => {
+      try {
+        const sessions = tx.objectStore('sessions')
+        const session = await sessions.get(id)
+        if (session) {
+          session.linkedPreferences = linked.preferences
+          session.linkedMemories = linked.memories
+          await sessions.put(session)
+          written = true
+        }
+      } catch (error) {
+        abortTransaction(tx)
+        throw error
+      }
+    })(),
+    tx.done,
+  ])
+  return written
+}
+
 /** 删除会话，仅清理已无会话引用的本地原件；远端文件不删。 */
 export const deleteSession = async (sessionId: string): Promise<void> => {
   const tx = (await getDB()).transaction(['sessions', 'sessionSummaries', 'files'], 'readwrite')
