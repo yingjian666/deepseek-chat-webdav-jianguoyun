@@ -18,17 +18,25 @@ export type PromptItem = { id: string; content: string }
 /**
  * 偏好与记忆的数量/字数上限。
  * 系统提示过长会明显拖慢首字并浪费上下文，所以超出的部分既不创建也不注入。
+ *
+ * 每条「条数 × 单条字数」与「合计字数」是刻意取成等值的（50×100=5000、30×400=12000），
+ * 这样任意一道闸门撞线时另一道也刚好到顶，不会出现「条数还有空位却加不进去」的困惑。
+ * 记忆单条原本是 2000 字（满额 6 万字），那是文档的长度而不是一条事实的长度，已收紧到 400。
  */
 export const MAX_PREFERENCES = 50
 export const MAX_PREFERENCE_CHARS = 100
+/** 偏好合计字数上限 = 50 × 100 */
+export const MAX_PREFERENCE_TOTAL = 5000
 export const MAX_MEMORIES = 30
-export const MAX_MEMORY_CHARS = 2000
+export const MAX_MEMORY_CHARS = 400
+/** 记忆合计字数上限 = 30 × 400 */
+export const MAX_MEMORY_TOTAL = 12000
 
-/** 按类型取数量上限 / 单条字数上限。 */
+/** 按类型取数量上限 / 单条字数上限 / 合计字数上限。 */
 export const promptLimitsOf = (kind: 'preferences' | 'memories') =>
   kind === 'preferences'
-    ? { maxItems: MAX_PREFERENCES, maxChars: MAX_PREFERENCE_CHARS }
-    : { maxItems: MAX_MEMORIES, maxChars: MAX_MEMORY_CHARS }
+    ? { maxItems: MAX_PREFERENCES, maxChars: MAX_PREFERENCE_CHARS, maxTotal: MAX_PREFERENCE_TOTAL }
+    : { maxItems: MAX_MEMORIES, maxChars: MAX_MEMORY_CHARS, maxTotal: MAX_MEMORY_TOTAL }
 
 /** 会话关联的偏好/记忆 id（undefined = 不注入任何内容）。 */
 export type LinkedPromptIds = { preferences?: string[]; memories?: string[] }
@@ -177,20 +185,27 @@ const readPromptList = (key: string): PromptItem[] => {
     if (!Array.isArray(parsed)) {
       return []
     }
-    if (parsed.length > 0 && typeof parsed[0] === 'string') {
-      const items = parsed
-        .filter((item): item is string => typeof item === 'string')
-        .map((content) => ({ id: createId(), content }))
-      write(key, JSON.stringify(items))
-      return items
-    }
-    return parsed.filter(
+    const legacyStrings = parsed.filter(
+      (item): item is string => typeof item === 'string' && item.trim() !== ''
+    )
+    const existing = parsed.filter(
       (item): item is PromptItem =>
         !!item &&
         typeof item === 'object' &&
         typeof (item as PromptItem).id === 'string' &&
         typeof (item as PromptItem).content === 'string'
     )
+    /*
+     * 只按 parsed[0] 的类型判断格式是不安全的：string 与对象混存时会把对象项整批丢掉。
+     * 这里两种都各自挑出来，再看情况合并，任何一项都不会被误删。
+     */
+    if (legacyStrings.length > 0) {
+      const migrated = legacyStrings.map((content) => ({ id: createId(), content }))
+      const merged = [...existing, ...migrated]
+      write(key, JSON.stringify(merged))
+      return merged
+    }
+    return existing
   } catch {
     return []
   }
@@ -221,7 +236,16 @@ export const useSettings = create<Settings>(() => ({
       return items
     }
     const legacy = read(KEYS.legacyPersonalPrompt)
-    return legacy && legacy.trim() ? [{ id: createId(), content: legacy }] : []
+    if (!legacy || !legacy.trim()) {
+      return []
+    }
+    /*
+     * 旧版单条「个人提示」迁移成一条偏好时必须写回：
+     * 否则每次启动都会重新 createId()，会话里记着的旧 id 全部失效，关联凭空断掉。
+     */
+    const migrated: PromptItem[] = [{ id: createId(), content: legacy.trim() }]
+    write(KEYS.preferences, JSON.stringify(migrated))
+    return migrated
   })(),
   preferencesEnabled: read(KEYS.preferencesEnabled) !== 'false',
   memories: readPromptList(KEYS.memories),
@@ -324,26 +348,50 @@ export const setDriftSuppression = (driftSuppression: boolean) => {
 
 /** 把个人偏好、记忆与实验性提示拼成附加系统提示；没有内容时返回空串。 */
 export const extraContextPrompt = (linked?: LinkedPromptIds): string => {
-  const { preferences, memories, driftSuppression } = useSettings.getState()
+  const { preferences, memories, driftSuppression, preferencesEnabled, memoryEnabled } =
+    useSettings.getState()
   /**
    * 只注入会话关联的条目；没关联（undefined）就不注入任何偏好/记忆。
-   * 超出上限的部分（条数、单条字数）一律跳过，和界面上的限制保持一致。
+   *
+   * 按「条数 + 合计字数」双重预算裁剪：先判总预算，再判条数，任何一项都放不进去就跳过它、
+   * 继续试后面的短条目（continue 而不是 break），避免一条超长内容把后面的条目全挡掉。
+   *
+   * 这里不再按单条 maxChars 过滤：maxChars 只约束「新增与编辑」。
+   * 如果这里也过滤，用户既有的超长条目会在某次升级后突然静默失效 —— 那比占用预算更糟。
    */
   const pick = (
     items: PromptItem[],
     ids: string[] | undefined,
     maxItems: number,
-    maxChars: number
-  ): string[] =>
-    ids === undefined
-      ? []
-      : items
-          .filter((item) => ids.includes(item.id))
-          .slice(0, maxItems)
-          .map((item) => item.content.trim())
-          .filter((content) => content.length > 0 && content.length <= maxChars)
-  const prefs = pick(preferences, linked?.preferences, MAX_PREFERENCES, MAX_PREFERENCE_CHARS)
-  const facts = pick(memories, linked?.memories, MAX_MEMORIES, MAX_MEMORY_CHARS)
+    maxTotal: number
+  ): string[] => {
+    if (ids === undefined) {
+      return []
+    }
+    const picked: string[] = []
+    let used = 0
+    for (const item of items) {
+      if (picked.length >= maxItems) {
+        break
+      }
+      if (!ids.includes(item.id)) {
+        continue
+      }
+      const content = item.content.trim()
+      if (!content || content.length > maxTotal || used + content.length > maxTotal) {
+        continue
+      }
+      picked.push(content)
+      used += content.length
+    }
+    return picked
+  }
+  const prefs = preferencesEnabled
+    ? pick(preferences, linked?.preferences, MAX_PREFERENCES, MAX_PREFERENCE_TOTAL)
+    : []
+  const facts = memoryEnabled
+    ? pick(memories, linked?.memories, MAX_MEMORIES, MAX_MEMORY_TOTAL)
+    : []
 
   const lines: string[] = []
   if (prefs.length > 0) {

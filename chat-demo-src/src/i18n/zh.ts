@@ -169,7 +169,9 @@ export const zh = {
   settingsTokens: 'token',
   promptLimitCount: '{kind}最多 {max} 条，已达上限',
   promptLimitChars: '单条最多 {max} 字，请精简后再添加',
-  promptLimitHint: '上限 {max} 条，每条 {chars} 字',
+  promptLimitTotal: '{kind}合计最多 {max} 字，请先删掉一些再加',
+  promptEditEmpty: '内容不能为空；要删除这条请用「删除」按钮',
+  promptLimitHint: '上限 {max} 条 · 每条 {chars} 字 · 合计 {total} 字',
   settingsSyncAccount: '坚果云账号',
   settingsSyncAccountHint:
     '用于对话同步，可以不填，不影响聊天；凭据使用系统加密保存，只存在本机。',

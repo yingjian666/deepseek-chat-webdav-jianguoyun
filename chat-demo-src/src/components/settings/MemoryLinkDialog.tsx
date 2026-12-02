@@ -39,6 +39,8 @@ export const MemoryLinkDialog = () => {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingValue, setEditingValue] = useState('')
   const [loading, setLoading] = useState(true)
+  /** 已点过一次删除、等待二次确认的条目 */
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null)
 
   // 打开时加载会话的关联状态
   useEffect(() => {
@@ -77,6 +79,8 @@ export const MemoryLinkDialog = () => {
   }
   const limits = promptLimitsOf(tab)
   const kindLabel = tab === 'preferences' ? t('settingsPersonalPrompt') : t('settingsMemory')
+  /** 已占用的合计字数（去空白后计算，与注入侧的预算口径一致） */
+  const usedChars = items.reduce((sum, item) => sum + item.content.trim().length, 0)
   /** 撞上限时提示 5 秒，避免一闪而过。 */
   const warnLimit = (message: Parameters<typeof showToast>[0]) => showToast(message, 5000)
   const add = () => {
@@ -92,31 +96,56 @@ export const MemoryLinkDialog = () => {
       warnLimit({ key: 'promptLimitChars', params: { kind: kindLabel, max: limits.maxChars } })
       return
     }
+    if (usedChars + value.length > limits.maxTotal) {
+      warnLimit({ key: 'promptLimitTotal', params: { kind: kindLabel, max: limits.maxTotal } })
+      return
+    }
     const next = [...items, { id: createId(), content: value }]
     setItems(next)
     setLinked([...linked, next[next.length - 1].id])
     setDraft('')
   }
-  const removeItem = (id: string) => {
+  /**
+   * 删除分两步：先进入待确认态，由列表里的确认条处理。
+   * 删除会立刻写入全局设置且不可撤销，不能用单击直接删。
+   */
+  const requestRemove = (id: string) => {
+    setPendingDeleteId(id)
+    setEditingId(null)
+  }
+  const confirmRemove = (id: string) => {
     setItems(items.filter((item) => item.id !== id))
     setLinked(linked.filter((item) => item !== id))
+    setPendingDeleteId(null)
   }
   const startEdit = (item: PromptItem) => {
     setEditingId(item.id)
     setEditingValue(item.content)
+    setPendingDeleteId(null)
   }
   const saveEdit = () => {
     if (editingId === null) {
       return
     }
     const value = editingValue.trim()
-    if (value) {
-      if (value.length > limits.maxChars) {
-        warnLimit({ key: 'promptLimitChars', params: { kind: kindLabel, max: limits.maxChars } })
-        return
-      }
-      setItems(items.map((item) => (item.id === editingId ? { ...item, content: value } : item)))
+    // 清空内容属于无效编辑：明确提示并停在编辑态，不要静默当成成功退出
+    if (!value) {
+      warnLimit({ key: 'promptEditEmpty' })
+      return
     }
+    if (value.length > limits.maxChars) {
+      warnLimit({ key: 'promptLimitChars', params: { kind: kindLabel, max: limits.maxChars } })
+      return
+    }
+    const othersChars = items.reduce(
+      (sum, item) => (item.id === editingId ? sum : sum + item.content.trim().length),
+      0
+    )
+    if (othersChars + value.length > limits.maxTotal) {
+      warnLimit({ key: 'promptLimitTotal', params: { kind: kindLabel, max: limits.maxTotal } })
+      return
+    }
+    setItems(items.map((item) => (item.id === editingId ? { ...item, content: value } : item)))
     setEditingId(null)
   }
   const save = () => {
@@ -189,7 +218,11 @@ export const MemoryLinkDialog = () => {
         </div>
 
         <div style={{ fontSize: 11, color: dim }}>
-          {t('promptLimitHint', { max: limits.maxItems, chars: limits.maxChars })}
+          {t('promptLimitHint', {
+            max: limits.maxItems,
+            chars: limits.maxChars,
+            total: limits.maxTotal,
+          })}
         </div>
 
         <div style={{ display: 'flex', gap: 8 }}>
@@ -272,7 +305,47 @@ export const MemoryLinkDialog = () => {
                   >
                     {checked ? '✓' : ''}
                   </span>
-                  {editingId === item.id ? (
+                  {pendingDeleteId === item.id ? (
+                    <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <span style={{ fontSize: 12, lineHeight: 1.6 }}>
+                        删除这条{kindLabel}？删除后无法撤销。
+                      </span>
+                      <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                        <button
+                          type="button"
+                          onClick={() => setPendingDeleteId(null)}
+                          style={{
+                            padding: '3px 12px',
+                            borderRadius: 6,
+                            border: '1px solid var(--dsw-alias-border-l2)',
+                            background: 'transparent',
+                            color: 'inherit',
+                            font: 'inherit',
+                            fontSize: 11,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {t('cancel')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => confirmRemove(item.id)}
+                          style={{
+                            padding: '3px 12px',
+                            borderRadius: 6,
+                            border: 'none',
+                            background: '#d94040',
+                            color: '#fff',
+                            font: 'inherit',
+                            fontSize: 11,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {t('delete')}
+                        </button>
+                      </div>
+                    </div>
+                  ) : editingId === item.id ? (
                     <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
                       <textarea
                         autoFocus
@@ -372,7 +445,7 @@ export const MemoryLinkDialog = () => {
                       </button>
                       <button
                         type="button"
-                        onClick={() => removeItem(item.id)}
+                        onClick={() => requestRemove(item.id)}
                         style={{
                           flexShrink: 0,
                           padding: '2px 8px',

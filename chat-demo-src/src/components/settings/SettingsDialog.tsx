@@ -690,9 +690,13 @@ const PromptListSetting = ({
   const [searchOpen, setSearchOpen] = useState(false)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingValue, setEditingValue] = useState('')
+  /** 已点过一次删除、等待二次确认的条目 */
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null)
 
   const limits = promptLimitsOf(kind)
   const kindLabel = kind === 'preferences' ? t('settingsPersonalPrompt') : t('settingsMemory')
+  /** 已占用的合计字数（去空白后计算，与注入侧的预算口径一致） */
+  const usedChars = items.reduce((sum, item) => sum + item.content.trim().length, 0)
 
   /** 撞上限时用 5 秒提示，比普通 toast 长，避免用户没看清就消失。 */
   const warnLimit = (message: Parameters<typeof showToast>[0]) => showToast(message, 5000)
@@ -708,26 +712,51 @@ const PromptListSetting = ({
       warnLimit({ key: 'promptLimitChars', params: { kind: kindLabel, max: limits.maxChars } })
       return
     }
+    if (usedChars + value.length > limits.maxTotal) {
+      warnLimit({ key: 'promptLimitTotal', params: { kind: kindLabel, max: limits.maxTotal } })
+      return
+    }
     onChange([...items, { id: createId(), content: value }])
     setDraft('')
   }
-  const remove = (id: string) => {
+  /**
+   * 删除分两步：先进入待确认态，由列表里的确认条处理。
+   * 这些是用户手写的条目，误点一下就无法撤销，不能用单击直接删。
+   */
+  const requestRemove = (id: string) => {
+    setPendingDeleteId(id)
+    setEditingId(null)
+  }
+  const confirmRemove = (id: string) => {
     onChange(items.filter((item) => item.id !== id))
+    setPendingDeleteId(null)
   }
   const startEdit = (id: string, content: string) => {
     setEditingId(id)
     setEditingValue(content)
+    setPendingDeleteId(null)
   }
   const saveEdit = () => {
     if (editingId === null) return
     const value = editingValue.trim()
-    if (value) {
-      if (value.length > limits.maxChars) {
-        warnLimit({ key: 'promptLimitChars', params: { kind: kindLabel, max: limits.maxChars } })
-        return
-      }
-      onChange(items.map((item) => (item.id === editingId ? { ...item, content: value } : item)))
+    // 清空内容属于无效编辑：明确提示并停在编辑态，不要静默当成成功退出
+    if (!value) {
+      warnLimit({ key: 'promptEditEmpty' })
+      return
     }
+    if (value.length > limits.maxChars) {
+      warnLimit({ key: 'promptLimitChars', params: { kind: kindLabel, max: limits.maxChars } })
+      return
+    }
+    const othersChars = items.reduce(
+      (sum, item) => (item.id === editingId ? sum : sum + item.content.trim().length),
+      0
+    )
+    if (othersChars + value.length > limits.maxTotal) {
+      warnLimit({ key: 'promptLimitTotal', params: { kind: kindLabel, max: limits.maxTotal } })
+      return
+    }
+    onChange(items.map((item) => (item.id === editingId ? { ...item, content: value } : item)))
     setEditingId(null)
   }
 
@@ -766,7 +795,11 @@ const PromptListSetting = ({
               color: 'var(--dsw-alias-label-tertiary, #8a8f99)',
             }}
           >
-            {t('promptLimitHint', { max: limits.maxItems, chars: limits.maxChars })}
+            {t('promptLimitHint', {
+              max: limits.maxItems,
+              chars: limits.maxChars,
+              total: limits.maxTotal,
+            })}
           </span>
         </span>
         <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -904,7 +937,55 @@ const PromptListSetting = ({
                 background: 'var(--dsw-alias-bg-layer-3, rgba(0, 0, 0, 0.03))',
               }}
             >
-              {editingId === item.id ? (
+              {pendingDeleteId === item.id ? (
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                    flex: 1,
+                    minWidth: 0,
+                  }}
+                >
+                  <span style={{ fontSize: 12, lineHeight: 1.6 }}>
+                    删除这条{kindLabel}？删除后无法撤销。
+                  </span>
+                  <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                    <button
+                      type="button"
+                      onClick={() => setPendingDeleteId(null)}
+                      style={{
+                        padding: '4px 14px',
+                        borderRadius: 8,
+                        border: '1px solid var(--dsw-alias-border-l2)',
+                        background: 'transparent',
+                        color: 'inherit',
+                        font: 'inherit',
+                        fontSize: 12,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {t('cancel')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => confirmRemove(item.id)}
+                      style={{
+                        padding: '4px 14px',
+                        borderRadius: 8,
+                        border: '1px solid transparent',
+                        background: '#d94040',
+                        color: '#fff',
+                        font: 'inherit',
+                        fontSize: 12,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {t('delete')}
+                    </button>
+                  </div>
+                </div>
+              ) : editingId === item.id ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: 1, minWidth: 0 }}>
                   <textarea
                     autoFocus
@@ -1026,7 +1107,7 @@ const PromptListSetting = ({
                   <button
                     type="button"
                     aria-label={t('delete')}
-                    onClick={() => remove(item.id)}
+                    onClick={() => requestRemove(item.id)}
                     style={{
                       flexShrink: 0,
                       padding: '2px 8px',
@@ -1204,12 +1285,42 @@ const PersonalMemorySection = () => {
       showToast('没有新的条目（都已存在）')
       return
     }
-    if (kind === 'preferences') {
-      setPreferences([...preferences, ...additions])
-    } else {
-      setMemories([...memories, ...additions])
+    /*
+     * 导入必须自己守一遍上限：这些条目来自其他设备或手工改过的 TXT，
+     * 条数、单条长度、合计字数都不可信。直接拼接会让库里出现「看着在、其实不被注入」的条目。
+     */
+    const limits = promptLimitsOf(kind)
+    const used = current.reduce((sum, item) => sum + item.content.trim().length, 0)
+    const accepted: PromptItem[] = []
+    let usedChars = used
+    let skipped = 0
+    for (const item of additions) {
+      const tooLong = item.content.length > limits.maxChars
+      const tooMany = current.length + accepted.length >= limits.maxItems
+      const tooMuch = usedChars + item.content.length > limits.maxTotal
+      if (tooLong || tooMany || tooMuch) {
+        skipped += 1
+        continue
+      }
+      accepted.push(item)
+      usedChars += item.content.length
     }
-    showToast(`已导入 ${additions.length} 条`)
+    if (accepted.length === 0) {
+      showToast(
+        `没有导入任何条目：已达上限（最多 ${limits.maxItems} 条 / 单条 ${limits.maxChars} 字 / 合计 ${limits.maxTotal} 字）`,
+        5000
+      )
+      return
+    }
+    if (kind === 'preferences') {
+      setPreferences([...preferences, ...accepted])
+    } else {
+      setMemories([...memories, ...accepted])
+    }
+    showToast(
+      `已导入 ${accepted.length} 条${skipped > 0 ? `，跳过 ${skipped} 条（超出条数或字数上限）` : ''}`,
+      skipped > 0 ? 5000 : undefined
+    )
   }
 
   const tabStyle = (active: boolean) => ({
